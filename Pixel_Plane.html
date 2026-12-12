@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STAR WARS GALAXY</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Courier New", monospace; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      padding: 20px; color: #eff8ff;
+      background: radial-gradient(ellipse at 50% 35%, #183451 0%, #0b1728 58%, #070d18 100%);
+    }
+    .game-shell { width: min(100%, 480px); text-align: center; }
+    h1 { margin: 0 0 12px; font-size: clamp(20px, 5vw, 28px); letter-spacing: 4px; color: #a9e9ff; text-shadow: 3px 3px #245477; }
+    .frame { position: relative; overflow: hidden; border: 4px solid #b5d9e8; box-shadow: 0 0 0 4px #263f58, 0 14px 40px #0009; background: #10243b; }
+    canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; touch-action: none; }
+    .hud { position: absolute; z-index: 1; inset: 12px 14px auto; display: flex; justify-content: space-between; font-size: 14px; font-weight: bold; text-shadow: 2px 2px #10243b; pointer-events: none; }
+    .overlay { position: absolute; inset: 0; display: grid; place-items: center; background: #07111dcc; }
+    .overlay[hidden] { display: none; }
+    .panel { padding: 22px 18px; width: min(84%, 300px); background: #142a41; border: 3px solid #9ed9ed; box-shadow: 5px 5px #081320; }
+    .panel h2 { margin: 0 0 10px; color: #ffcf70; font-size: 25px; letter-spacing: 2px; }
+    .panel p { margin: 0 0 18px; line-height: 1.5; font-size: 14px; }
+    button { border: 0; padding: 12px 18px; color: #102238; background: #9be6b0; font: bold 15px "Courier New", monospace; cursor: pointer; box-shadow: 4px 4px #427c65; }
+    button:hover { background: #c1ffd0; transform: translate(-1px, -1px); }
+    button:active { transform: translate(2px, 2px); box-shadow: 2px 2px #427c65; }
+    .hint { margin: 15px 0 0; color: #9bb6c9; font-size: 12px; }
+    @media (max-height: 760px) { body { padding: 12px; } .game-shell { width: min(100%, 390px); } }
+  </style>
+</head>
+<body>
+  <main class="game-shell">
+    <h1>STAR WARS GALAXY</h1>
+    <section class="frame" aria-label="STAR WARS GALAXY game">
+      <canvas id="game" width="480" height="640" aria-label="A cruiser dodging asteroids"></canvas>
+      <div class="hud"><span>SCORE: <span id="score">0</span></span><span>BEST: <span id="best">0</span></span></div>
+      <div class="overlay" id="overlay" hidden>
+        <div class="panel">
+          <h2>GAME OVER</h2>
+          <p>Your score: <strong id="finalScore">0</strong></p>
+          <button id="restart" type="button">PLAY AGAIN</button>
+        </div>
+      </div>
+    </section>
+    <p class="hint">Use ← → arrow keys or drag to steer</p>
+  </main>
+  <script>
+    (() => {
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      const scoreEl = document.getElementById('score');
+      const bestEl = document.getElementById('best');
+      const overlay = document.getElementById('overlay');
+      const finalScore = document.getElementById('finalScore');
+      const W = canvas.width, H = canvas.height;
+      const keys = { left: false, right: false };
+      let plane, obstacles, stars, score, best, running, lastTime, spawnTimer, pointerDown = false;
+
+      try { best = Number(localStorage.getItem('pixelPlaneBest')) || 0; } catch (_) { best = 0; }
+      bestEl.textContent = best;
+
+      function reset() {
+        plane = { x: W / 2 - 24, y: H - 112, w: 48, h: 60, speed: 250 };
+        obstacles = [];
+        stars = Array.from({ length: 44 }, (_, i) => ({
+          x: (i * 83 + 19) % W, y: (i * 137 + 31) % H,
+          size: i % 5 === 0 ? 3 : 2, speed: 25 + (i % 4) * 13
+        }));
+        score = 0;
+        spawnTimer = 0;
+        lastTime = 0;
+        running = true;
+        scoreEl.textContent = '0';
+        overlay.hidden = true;
+        requestAnimationFrame(frame);
+      }
+
+      function spawnObstacle() {
+        const size = 24 + Math.floor(Math.random() * 22);
+        obstacles.push({ x: 12 + Math.random() * (W - size - 24), y: -size, w: size, h: size, speed: 125 + Math.min(score * 1.4, 105) + Math.random() * 22 });
+      }
+
+      function drawPlane() {
+        const x = Math.round(plane.x), y = Math.round(plane.y);
+        // Detailed top-down wedge-shaped cruiser, drawn at double size.
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(2, 2);
+        ctx.fillStyle = '#263c59';
+        ctx.fillRect(10, 0, 4, 3);
+        ctx.fillRect(8, 3, 8, 3);
+        ctx.fillRect(6, 6, 12, 3);
+        ctx.fillRect(4, 9, 16, 3);
+        ctx.fillRect(2, 12, 20, 4);
+        ctx.fillRect(0, 16, 24, 5);
+        ctx.fillRect(1, 21, 22, 4);
+        ctx.fillRect(3, 25, 18, 3);
+        ctx.fillStyle = '#758aa9';
+        ctx.fillRect(11, 2, 2, 3);
+        ctx.fillRect(9, 5, 6, 3);
+        ctx.fillRect(7, 8, 10, 3);
+        ctx.fillRect(5, 11, 14, 4);
+        ctx.fillRect(3, 15, 18, 5);
+        ctx.fillRect(4, 20, 16, 5);
+        ctx.fillRect(6, 25, 12, 2);
+        ctx.fillStyle = '#aab8c4';
+        ctx.fillRect(11, 4, 2, 16);
+        ctx.fillRect(6, 12, 12, 2);
+        ctx.fillRect(4, 17, 4, 2);
+        ctx.fillRect(16, 17, 4, 2);
+        ctx.fillRect(7, 21, 3, 2);
+        ctx.fillRect(14, 21, 3, 2);
+        // Raised command deck, armor panels, and tiny illuminated windows.
+        ctx.fillStyle = '#3d536c'; ctx.fillRect(9, 14, 6, 7);
+        ctx.fillStyle = '#9fc5d1'; ctx.fillRect(10, 15, 4, 4);
+        ctx.fillStyle = '#d5dce0';
+        ctx.fillRect(8, 10, 2, 2); ctx.fillRect(14, 10, 2, 2);
+        ctx.fillRect(5, 15, 2, 1); ctx.fillRect(17, 15, 2, 1);
+        ctx.fillRect(9, 22, 2, 2); ctx.fillRect(13, 22, 2, 2);
+        ctx.fillStyle = '#536b83';
+        ctx.fillRect(5, 19, 2, 1); ctx.fillRect(17, 19, 2, 1);
+        ctx.fillRect(7, 24, 3, 1); ctx.fillRect(14, 24, 3, 1);
+        // Stern engines and running lights.
+        ctx.fillStyle = '#182b43'; ctx.fillRect(7, 27, 3, 3); ctx.fillRect(14, 27, 3, 3);
+        ctx.fillStyle = '#62d5d0'; ctx.fillRect(7, 28, 3, 2); ctx.fillRect(14, 28, 3, 2);
+        ctx.fillStyle = '#ffcf70';
+        ctx.fillRect(4, 23, 2, 1); ctx.fillRect(18, 23, 2, 1);
+        ctx.fillRect(2, 17, 1, 2); ctx.fillRect(21, 17, 1, 2);
+        ctx.restore();
+      }
+
+      function drawObstacle(o) {
+        const x = Math.round(o.x), y = Math.round(o.y), w = o.w;
+        const unit = Math.max(3, Math.floor(w / 8));
+        // Stepped silhouette and layered highlights make each obstacle read as a rock.
+        ctx.fillStyle = '#302d3b';
+        ctx.fillRect(x + unit * 2, y, unit * 4, unit);
+        ctx.fillRect(x + unit, y + unit, unit * 6, unit * 4);
+        ctx.fillRect(x + unit * 2, y + unit * 5, unit * 4, unit);
+        ctx.fillRect(x + unit * 3, y + unit * 6, unit * 2, unit);
+        ctx.fillStyle = '#77717a';
+        ctx.fillRect(x + unit * 2, y + unit, unit * 4, unit);
+        ctx.fillRect(x + unit, y + unit * 2, unit * 2, unit * 2);
+        ctx.fillStyle = '#a39a91';
+        ctx.fillRect(x + unit * 2, y + unit, unit * 2, unit);
+        ctx.fillRect(x + unit, y + unit * 2, unit, unit);
+        ctx.fillStyle = '#55515e';
+        ctx.fillRect(x + unit * 3, y + unit * 3, unit * 3, unit);
+        ctx.fillRect(x + unit * 4, y + unit * 5, unit * 2, unit);
+        ctx.fillStyle = '#c0b5a2';
+        ctx.fillRect(x + unit * 2, y + unit * 2, unit, unit);
+      }
+
+      function endGame() {
+        running = false;
+        finalScore.textContent = score;
+        if (score > best) {
+          best = score;
+          bestEl.textContent = best;
+          try { localStorage.setItem('pixelPlaneBest', String(best)); } catch (_) {}
+        }
+        overlay.hidden = false;
+      }
+
+      function frame(time) {
+        if (!running) return;
+        const dt = Math.min((time - (lastTime || time)) / 1000, 0.04);
+        lastTime = time;
+
+        if (keys.left) plane.x -= plane.speed * dt;
+        if (keys.right) plane.x += plane.speed * dt;
+        plane.x = Math.max(8, Math.min(W - plane.w - 8, plane.x));
+
+        stars.forEach(s => { s.y += s.speed * dt; if (s.y > H) { s.y = -4; s.x = Math.random() * W; } });
+        spawnTimer += dt;
+        if (spawnTimer > Math.max(0.48, 1.05 - score * 0.004)) { spawnObstacle(); spawnTimer = 0; }
+        obstacles.forEach(o => { o.y += o.speed * dt; });
+        obstacles = obstacles.filter(o => {
+          if (o.y > H) { score++; scoreEl.textContent = score; return false; }
+          return true;
+        });
+
+        ctx.fillStyle = '#10243b'; ctx.fillRect(0, 0, W, H);
+        stars.forEach(s => { ctx.fillStyle = s.size === 3 ? '#7da5b6' : '#496d83'; ctx.fillRect(Math.round(s.x), Math.round(s.y), s.size, s.size); });
+        obstacles.forEach(drawObstacle);
+        drawPlane();
+
+        const px = plane.x + 4, py = plane.y + 5, pw = plane.w - 8, ph = plane.h - 8;
+        if (obstacles.some(o => px < o.x + o.w - 4 && px + pw > o.x + 4 && py < o.y + o.h - 3 && py + ph > o.y + 3)) {
+          endGame(); return;
+        }
+        requestAnimationFrame(frame);
+      }
+
+      window.addEventListener('keydown', event => {
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') event.preventDefault();
+        if (event.key === 'ArrowLeft') keys.left = true;
+        if (event.key === 'ArrowRight') keys.right = true;
+      });
+      window.addEventListener('keyup', event => {
+        if (event.key === 'ArrowLeft') keys.left = false;
+        if (event.key === 'ArrowRight') keys.right = false;
+      });
+      window.addEventListener('blur', () => { keys.left = false; keys.right = false; });
+      function steerWithPointer(event) {
+        const bounds = canvas.getBoundingClientRect();
+        const canvasX = (event.clientX - bounds.left) * W / bounds.width;
+        plane.x = Math.max(8, Math.min(W - plane.w - 8, canvasX - plane.w / 2));
+      }
+      canvas.addEventListener('pointerdown', event => {
+        event.preventDefault();
+        pointerDown = true;
+        canvas.setPointerCapture(event.pointerId);
+        steerWithPointer(event);
+      });
+      canvas.addEventListener('pointermove', event => {
+        if (!pointerDown) return;
+        event.preventDefault();
+        steerWithPointer(event);
+      });
+      const stopPointerSteering = () => { pointerDown = false; };
+      canvas.addEventListener('pointerup', stopPointerSteering);
+      canvas.addEventListener('pointercancel', stopPointerSteering);
+      document.getElementById('restart').addEventListener('click', reset);
+      reset();
+    })();
+  </script>
+</body>
+</html>
