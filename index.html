@@ -55,7 +55,7 @@
       const finalScore = document.getElementById('finalScore');
       const W = canvas.width, H = canvas.height;
       const keys = { left: false, right: false };
-      let plane, obstacles, stars, score, best, running, lastTime, spawnTimer, pointerDown = false;
+      let plane, obstacles, enemyShips, lasers, explosions, smokeParticles, debrisParticles, stars, score, best, running, lastTime, spawnTimer, enemySpawnTimer, shotTimer, pointerDown = false, crashing = false, crashTimer = 0;
 
       try { best = Number(localStorage.getItem('pixelPlaneBest')) || 0; } catch (_) { best = 0; }
       bestEl.textContent = best;
@@ -63,13 +63,22 @@
       function reset() {
         plane = { x: W / 2 - 24, y: H - 112, w: 48, h: 60, speed: 250 };
         obstacles = [];
+        enemyShips = [];
+        lasers = [];
+        explosions = [];
+        smokeParticles = [];
+        debrisParticles = [];
         stars = Array.from({ length: 44 }, (_, i) => ({
           x: (i * 83 + 19) % W, y: (i * 137 + 31) % H,
           size: i % 5 === 0 ? 3 : 2, speed: 25 + (i % 4) * 13
         }));
         score = 0;
         spawnTimer = 0;
+        enemySpawnTimer = 0;
+        shotTimer = 0;
         lastTime = 0;
+        crashing = false;
+        crashTimer = 0;
         running = true;
         scoreEl.textContent = '0';
         overlay.hidden = true;
@@ -79,6 +88,16 @@
       function spawnObstacle() {
         const size = 24 + Math.floor(Math.random() * 22);
         obstacles.push({ x: 12 + Math.random() * (W - size - 24), y: -size, w: size, h: size, speed: 125 + Math.min(score * 1.4, 105) + Math.random() * 22 });
+      }
+
+      function spawnEnemyShip() {
+        const w = 36 + Math.floor(Math.random() * 8);
+        const h = 32;
+        enemyShips.push({
+          x: 16 + Math.random() * (W - w - 32), y: -h, w, h,
+          speed: 108 + Math.min(score, 80) + Math.random() * 18,
+          skin: Math.floor(Math.random() * 3), hp: 2, damaged: false, smokeTimer: 0
+        });
       }
 
       function drawPlane() {
@@ -152,6 +171,140 @@
         ctx.fillRect(x + unit * 2, y + unit * 2, unit, unit);
       }
 
+      function drawEnemyShip(ship) {
+        const palettes = [
+          { outline: '#241f36', hull: '#ba534e', light: '#f08b61', detail: '#ffd17e' },
+          { outline: '#1b303a', hull: '#3e938e', light: '#72d5c1', detail: '#fff0a1' },
+          { outline: '#29243f', hull: '#7163a7', light: '#a995dc', detail: '#75e7f2' }
+        ];
+        const models = [
+          { silhouette: [[13,0,10,3],[9,3,18,4],[4,7,28,5],[0,12,36,6],[4,18,28,5],[9,23,18,5],[14,28,8,3]],
+            hull: [[14,1,8,2],[10,4,16,3],[5,8,26,3],[2,12,32,4],[5,18,26,3],[10,23,16,4],[15,28,6,2]] },
+          { silhouette: [[14,0,8,3],[10,3,16,4],[4,7,11,5],[21,7,11,5],[2,12,12,6],[22,12,12,6],[7,17,22,7],[11,24,14,6],[14,30,8,2]],
+            hull: [[15,1,6,2],[11,4,14,3],[5,8,9,3],[22,8,9,3],[3,12,10,4],[23,12,10,4],[9,17,18,5],[12,24,12,5],[15,30,6,1]] },
+          { silhouette: [[11,0,14,4],[7,4,22,4],[2,8,32,5],[0,13,36,8],[4,21,28,5],[9,26,18,4],[14,30,8,2]],
+            hull: [[12,1,12,3],[8,5,20,2],[3,9,30,3],[2,13,32,6],[5,21,26,3],[10,26,16,3],[15,30,6,1]] }
+        ];
+        const palette = palettes[ship.skin], model = models[ship.skin];
+        ctx.save();
+        ctx.translate(Math.round(ship.x), Math.round(ship.y));
+        ctx.scale(ship.w / 36, ship.h / 32);
+        ctx.fillStyle = palette.outline;
+        model.silhouette.forEach(([x, y, w, h]) => ctx.fillRect(x, y, w, h));
+        ctx.fillStyle = palette.hull;
+        model.hull.forEach(([x, y, w, h]) => ctx.fillRect(x, y, w, h));
+        ctx.fillStyle = palette.light;
+        ctx.fillRect(16, 5, 4, 13);
+        ctx.fillRect(5, 13, 5, 2);
+        ctx.fillRect(26, 13, 5, 2);
+        if (ship.skin === 1) {
+          ctx.fillRect(5, 9, 7, 2); ctx.fillRect(24, 9, 7, 2);
+          ctx.fillRect(13, 20, 10, 4);
+        } else if (ship.skin === 2) {
+          ctx.fillRect(4, 16, 7, 3); ctx.fillRect(25, 16, 7, 3);
+          ctx.fillRect(11, 24, 14, 2);
+        } else {
+          ctx.fillRect(3, 14, 8, 3); ctx.fillRect(25, 14, 8, 3);
+          ctx.fillRect(12, 22, 12, 2);
+        }
+        ctx.fillStyle = '#17263b'; ctx.fillRect(14, 20, 8, 6);
+        ctx.fillStyle = palette.detail; ctx.fillRect(16, 21, 4, 3);
+        ctx.fillStyle = '#d8e4e6';
+        ctx.fillRect(7, 19, 3, 2); ctx.fillRect(26, 19, 3, 2);
+        if (ship.damaged) {
+          ctx.fillStyle = '#252b33'; ctx.fillRect(24, 15, 5, 5);
+          ctx.fillStyle = '#ffcf70'; ctx.fillRect(25, 16, 2, 2);
+          ctx.fillStyle = '#77818a'; ctx.fillRect(27, 12, 4, 3);
+        }
+        ctx.restore();
+      }
+
+      function drawSmoke(puff) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, puff.life / puff.maxLife) * 0.7;
+        ctx.fillStyle = puff.color;
+        ctx.fillRect(Math.round(puff.x), Math.round(puff.y), puff.size, puff.size);
+        ctx.restore();
+      }
+
+      function makeDamageBurst(ship) {
+        const x = ship.x + ship.w / 2, y = ship.y + ship.h / 2;
+        const colors = ['#fff3a1', '#ffcf70', '#f08b61', '#b9faff', '#dbe7e5'];
+        for (let i = 0; i < 16; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 65 + Math.random() * 145;
+          debrisParticles.push({
+            x: x + (Math.random() - 0.5) * 12, y: y + (Math.random() - 0.5) * 10,
+            vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+            size: 3 + Math.floor(Math.random() * 3), life: 0.55 + Math.random() * 0.35,
+            maxLife: 0.9, color: colors[i % colors.length]
+          });
+        }
+      }
+
+      function drawDebris(particle) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, particle.life / particle.maxLife);
+        ctx.fillStyle = particle.color;
+        ctx.fillRect(Math.round(particle.x), Math.round(particle.y), particle.size, particle.size);
+        ctx.restore();
+      }
+
+      function makeExplosion(o) {
+        const x = o.x + o.w / 2, y = o.y + o.h / 2;
+        const colors = ['#fff3a1', '#ffcf70', '#f08b61', '#b9faff'];
+        explosions.push({
+          x, y, life: 0.38, maxLife: 0.38,
+          particles: Array.from({ length: 9 }, (_, i) => {
+            const angle = (Math.PI * 2 * i) / 9 + Math.random() * 0.35;
+            const speed = 45 + Math.random() * 95;
+            return { x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+              size: 2 + Math.floor(Math.random() * 3), color: colors[i % colors.length] };
+          })
+        });
+      }
+
+      function drawLaser(laser) {
+        ctx.fillStyle = '#e32355'; ctx.fillRect(laser.x - 2, laser.y, laser.w + 4, laser.h);
+        ctx.fillStyle = '#ff394b'; ctx.fillRect(laser.x, laser.y + 2, laser.w, laser.h - 4);
+      }
+
+      function drawExplosion(explosion) {
+        const progress = 1 - explosion.life / explosion.maxLife;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, explosion.life / explosion.maxLife);
+        const burst = 4 + progress * 10;
+        ctx.fillStyle = '#f08b61';
+        ctx.fillRect(Math.round(explosion.x - burst / 2), Math.round(explosion.y - burst / 2), Math.round(burst), Math.round(burst));
+        ctx.fillStyle = '#fff3a1';
+        ctx.fillRect(Math.round(explosion.x - burst / 4), Math.round(explosion.y - burst / 4), Math.max(2, Math.round(burst / 2)), Math.max(2, Math.round(burst / 2)));
+        explosion.particles.forEach(p => {
+          ctx.fillStyle = p.color;
+          ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+        });
+        ctx.restore();
+      }
+
+      function updateExplosions(dt) {
+        explosions.forEach(explosion => {
+          explosion.life -= dt;
+          explosion.particles.forEach(p => { p.x += p.vx * dt; p.y += p.vy * dt; });
+        });
+        explosions = explosions.filter(explosion => explosion.life > 0);
+      }
+
+      function drawScene(showPlane = true) {
+        ctx.fillStyle = '#10243b'; ctx.fillRect(0, 0, W, H);
+        stars.forEach(s => { ctx.fillStyle = s.size === 3 ? '#7da5b6' : '#496d83'; ctx.fillRect(Math.round(s.x), Math.round(s.y), s.size, s.size); });
+        obstacles.forEach(drawObstacle);
+        enemyShips.forEach(drawEnemyShip);
+        smokeParticles.forEach(drawSmoke);
+        debrisParticles.forEach(drawDebris);
+        lasers.forEach(drawLaser);
+        explosions.forEach(drawExplosion);
+        if (showPlane) drawPlane();
+      }
+
       function endGame() {
         running = false;
         finalScore.textContent = score;
@@ -168,6 +321,15 @@
         const dt = Math.min((time - (lastTime || time)) / 1000, 0.04);
         lastTime = time;
 
+        if (crashing) {
+          crashTimer += dt;
+          updateExplosions(dt);
+          drawScene(false);
+          if (crashTimer >= 0.45) { endGame(); return; }
+          requestAnimationFrame(frame);
+          return;
+        }
+
         if (keys.left) plane.x -= plane.speed * dt;
         if (keys.right) plane.x += plane.speed * dt;
         plane.x = Math.max(8, Math.min(W - plane.w - 8, plane.x));
@@ -175,20 +337,92 @@
         stars.forEach(s => { s.y += s.speed * dt; if (s.y > H) { s.y = -4; s.x = Math.random() * W; } });
         spawnTimer += dt;
         if (spawnTimer > Math.max(0.48, 1.05 - score * 0.004)) { spawnObstacle(); spawnTimer = 0; }
+        enemySpawnTimer += dt;
+        if (enemySpawnTimer >= Math.max(3.2, 4.2 - score * 0.005)) {
+          spawnEnemyShip(); enemySpawnTimer = 0;
+        }
         obstacles.forEach(o => { o.y += o.speed * dt; });
-        obstacles = obstacles.filter(o => {
-          if (o.y > H) { score++; scoreEl.textContent = score; return false; }
-          return true;
+        // Passing a rock no longer gives points; it simply leaves the playfield.
+        obstacles = obstacles.filter(o => o.y < H + o.h);
+        enemyShips.forEach(ship => {
+          ship.y += ship.speed * dt;
+          if (ship.damaged) {
+            ship.smokeTimer += dt;
+            if (ship.smokeTimer >= 0.16) {
+              ship.smokeTimer = 0;
+              smokeParticles.push({
+                x: ship.x + ship.w * (0.25 + Math.random() * 0.5), y: ship.y + 7,
+                vx: (Math.random() - 0.5) * 18, vy: -18 - Math.random() * 16,
+                size: 4 + Math.floor(Math.random() * 4), life: 0.6, maxLife: 0.6,
+                color: Math.random() < 0.5 ? '#737b84' : '#a0a4a8'
+              });
+            }
+          }
         });
+        enemyShips = enemyShips.filter(ship => ship.y < H + ship.h);
+        smokeParticles.forEach(puff => {
+          puff.x += puff.vx * dt; puff.y += puff.vy * dt; puff.life -= dt;
+        });
+        smokeParticles = smokeParticles.filter(puff => puff.life > 0);
+        debrisParticles.forEach(particle => {
+          particle.x += particle.vx * dt;
+          particle.y += particle.vy * dt;
+          particle.vy += 80 * dt;
+          particle.life -= dt;
+        });
+        debrisParticles = debrisParticles.filter(particle => particle.life > 0);
 
-        ctx.fillStyle = '#10243b'; ctx.fillRect(0, 0, W, H);
-        stars.forEach(s => { ctx.fillStyle = s.size === 3 ? '#7da5b6' : '#496d83'; ctx.fillRect(Math.round(s.x), Math.round(s.y), s.size, s.size); });
-        obstacles.forEach(drawObstacle);
-        drawPlane();
+        shotTimer += dt;
+        if (shotTimer >= 0.7) {
+          shotTimer = 0;
+          lasers.push({ x: plane.x + plane.w / 2 - 2, y: plane.y - 7, w: 4, h: 13, speed: 570 });
+        }
+        const activeLasers = [];
+        lasers.forEach(laser => {
+          laser.y -= laser.speed * dt;
+          if (laser.y + laser.h < 0) return;
+          const overlapsLaser = o =>
+            laser.x < o.x + o.w - 3 && laser.x + laser.w > o.x + 3 &&
+            laser.y < o.y + o.h - 3 && laser.y + laser.h > o.y + 3;
+          const rockIndex = obstacles.findIndex(overlapsLaser);
+          const shipIndex = enemyShips.findIndex(overlapsLaser);
+          if (rockIndex !== -1 || shipIndex !== -1) {
+            const hitRockFirst = rockIndex !== -1 && (shipIndex === -1 || obstacles[rockIndex].y > enemyShips[shipIndex].y);
+            if (hitRockFirst) {
+              const [rock] = obstacles.splice(rockIndex, 1);
+              makeExplosion(rock);
+              score++;
+            } else {
+              const ship = enemyShips[shipIndex];
+              ship.hp--;
+              if (ship.hp === 1) {
+                ship.damaged = true;
+                ship.smokeTimer = 0;
+                makeDamageBurst(ship);
+              } else {
+                enemyShips.splice(shipIndex, 1);
+                makeExplosion(ship);
+                score += 2;
+              }
+            }
+            scoreEl.textContent = score;
+          } else {
+            activeLasers.push(laser);
+          }
+        });
+        lasers = activeLasers;
+
+        updateExplosions(dt);
+        drawScene();
 
         const px = plane.x + 4, py = plane.y + 5, pw = plane.w - 8, ph = plane.h - 8;
-        if (obstacles.some(o => px < o.x + o.w - 4 && px + pw > o.x + 4 && py < o.y + o.h - 3 && py + ph > o.y + 3)) {
-          endGame(); return;
+        const collidesWith = o => px < o.x + o.w - 4 && px + pw > o.x + 4 && py < o.y + o.h - 3 && py + ph > o.y + 3;
+        if (obstacles.some(collidesWith) || enemyShips.some(collidesWith)) {
+          makeExplosion(plane);
+          crashing = true;
+          crashTimer = 0;
+          requestAnimationFrame(frame);
+          return;
         }
         requestAnimationFrame(frame);
       }
